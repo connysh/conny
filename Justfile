@@ -10,5 +10,8 @@ vet:
 test:
     go test ./...
 
+vuln:
+    go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
 run *args:
     go run ./cmd/conny {{args}}
