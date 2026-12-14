@@ -1,10 +1,12 @@
 package conny
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -248,7 +250,8 @@ func TestGatewayUpstreamDown(t *testing.T) {
 	target := upstream.URL
 	upstream.Close()
 
-	handler, err := NewHandler(Config{DescriptorPath: testDescriptorPath(t), Target: target, Logger: quietLogger()})
+	var logs bytes.Buffer
+	handler, err := NewHandler(Config{DescriptorPath: testDescriptorPath(t), Target: target, Logger: bufferLogger(&logs)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -264,6 +267,27 @@ func TestGatewayUpstreamDown(t *testing.T) {
 	if body.Code != "unavailable" {
 		t.Errorf("response = %d %s, want an unavailable error", recorder.Code, recorder.Body)
 	}
+	if !strings.Contains(logs.String(), "upstream error") {
+		t.Errorf("logs = %q, want the failed dial logged", logs.String())
+	}
+}
+
+func TestGatewayUpstreamErrorNotLogged(t *testing.T) {
+	var logs bytes.Buffer
+	client := gatewayClient(startGateway(t, Config{Logger: bufferLogger(&logs)}))
+	response := dynamicpb.NewMessage(testMessage(t, "test.v1.Response"))
+	err := client.CallUnary(t.Context(), testSpec(t, "test.v1.TestService.DoThing"),
+		testRequest(t, "missing"), response)
+	if code := connect.CodeOf(err); code != connect.CodeNotFound {
+		t.Fatalf("code = %v, want not_found: %v", code, err)
+	}
+	if strings.Contains(logs.String(), "upstream error") {
+		t.Errorf("logs = %q, want the upstream's own error unlogged", logs.String())
+	}
+}
+
+func bufferLogger(buffer *bytes.Buffer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(buffer, nil))
 }
 
 // startGateway serves c in front of a test upstream, both over h2c, and
@@ -283,7 +307,9 @@ func startGateway(t *testing.T, c Config) string {
 	c.Target = "h2c://" + strings.TrimPrefix(startH2C(t, upstreamMux), "http://")
 
 	c.DescriptorPath = testDescriptorPath(t)
-	c.Logger = quietLogger()
+	if c.Logger == nil {
+		c.Logger = quietLogger()
+	}
 	handler, err := NewHandler(c)
 	if err != nil {
 		t.Fatal(err)

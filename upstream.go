@@ -110,7 +110,9 @@ func (s *loggingClientStream) Receive(msg any) error {
 }
 
 func logUpstreamError(logger *slog.Logger, spec connect.Spec, err error) {
-	if connectErr, ok := errors.AsType[*connect.Error](err); ok && connectErr.IsRemote() {
+	// Client streams mark every error remote, including dial and protocol
+	// failures; only those the transport produced itself carry a cause.
+	if connectErr, ok := errors.AsType[*connect.Error](err); ok && errors.Unwrap(connectErr) == nil {
 		return
 	}
 	if errors.Is(err, context.Canceled) {
